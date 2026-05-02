@@ -114,6 +114,17 @@ import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as Data from "effect/Data";
 
+const testGitRepository = (rootPath: string) => ({
+  kind: "git" as const,
+  rootPath,
+  metadataPath: null,
+  freshness: {
+    source: "live-local" as const,
+    observedAt: TEST_EPOCH,
+    expiresAt: Option.none(),
+  },
+});
+
 const defaultProjectId = ProjectId.make("project-default");
 const defaultThreadId = ThreadId.make("thread-default");
 const defaultDesktopBootstrapToken = "test-desktop-bootstrap-token";
@@ -4802,7 +4813,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         },
         layers: {
           vcsDriver: {
-            isInsideWorkTree: () => Effect.succeed(true),
+            detectRepository: () => Effect.succeed(testGitRepository("/tmp/repo")),
           },
           gitManager: {
             invalidateLocalStatus: () => Effect.void,
@@ -5272,6 +5283,9 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     Effect.gen(function* () {
       yield* buildAppUnderTest({
         layers: {
+          vcsDriver: {
+            detectRepository: () => Effect.succeed(testGitRepository("/tmp/repo")),
+          },
           gitVcsDriver: {
             pullCurrentBranch: () =>
               Effect.succeed({
@@ -5326,6 +5340,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           layers: {
             vcsDriver: {
               isInsideWorkTree: () => Effect.succeed(true),
+              detectRepository: () => Effect.succeed(testGitRepository("/tmp/repo")),
             },
             gitManager: {
               invalidateLocalStatus: () => Effect.void,
@@ -5403,6 +5418,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           layers: {
             vcsDriver: {
               isInsideWorkTree: () => Effect.succeed(true),
+              detectRepository: () => Effect.succeed(testGitRepository("/tmp/repo")),
             },
             gitManager: {
               invalidateLocalStatus: () => Effect.void,
