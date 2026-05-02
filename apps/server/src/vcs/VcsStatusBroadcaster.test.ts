@@ -96,7 +96,11 @@ function makeTestLayer(state: {
             state.remoteInvalidationCalls += 1;
           }),
       }),
-    ),
+  });
+
+  return VcsStatusBroadcasterLayer.pipe(
+    Layer.provideMerge(NodeServices.layer),
+    Layer.provide(gitWorkflowLayer),
   );
 }
 

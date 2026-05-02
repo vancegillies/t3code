@@ -80,6 +80,7 @@ describe("VcsDriverRegistry", () => {
             }),
         }),
       ),
+      Layer.provide(NodeServices.layer),
     );
 
     return Effect.gen(function* () {
@@ -121,6 +122,7 @@ describe("VcsDriverRegistry", () => {
             }),
         }),
       ),
+      Layer.provide(NodeServices.layer),
     );
 
     return Effect.gen(function* () {
@@ -157,6 +159,7 @@ describe("VcsDriverRegistry", () => {
             }),
         }),
       ),
+      Layer.provide(NodeServices.layer),
     );
 
     return Effect.gen(function* () {
