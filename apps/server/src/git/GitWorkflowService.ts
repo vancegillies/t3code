@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import {
   GitManagerError,
   GitCommandError,
+  type VcsDriverKind,
   type VcsSwitchRefInput,
   type VcsSwitchRefResult,
   type VcsCreateRefInput,
@@ -31,6 +32,7 @@ import {
 import * as GitManager from "./GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import { mergeGitStatusParts } from "@t3tools/shared/git";
 
 export class GitWorkflowService extends Context.Service<
   GitWorkflowService,
@@ -94,31 +96,13 @@ export class GitWorkflowService extends Context.Service<
   }
 >()("t3/git/GitWorkflowService") {}
 
-function nonRepositoryLocalStatus(): VcsStatusLocalResult {
-  return {
-    isRepo: false,
-    hasPrimaryRemote: false,
-    isDefaultRef: false,
-    refName: null,
-    hasWorkingTreeChanges: false,
-    workingTree: {
-      files: [],
-      insertions: 0,
-      deletions: 0,
-    },
-  };
-}
+const unsupportedGitWorkflow = (operation: string, cwd: string, detail: string) =>
+  new GitManagerError({
+    operation,
+    detail: `${detail} (${cwd})`,
+  });
 
-function nonRepositoryStatus(): VcsStatusResult {
-  return {
-    ...nonRepositoryLocalStatus(),
-    hasUpstream: false,
-    aheadCount: 0,
-    behindCount: 0,
-    aheadOfDefaultCount: 0,
-    pr: null,
-  };
-}
+const emptyWorkingTree = { files: [], insertions: 0, deletions: 0 } as const;
 
 function nonRepositoryListRefs(): VcsListRefsResult {
   return {
@@ -129,6 +113,16 @@ function nonRepositoryListRefs(): VcsListRefsResult {
     totalCount: 0,
   };
 }
+
+const nonGitLocalStatus = (kind: VcsDriverKind, isRepo: boolean): VcsStatusLocalResult => ({
+  kind,
+  isRepo,
+  hasPrimaryRemote: false,
+  isDefaultRef: false,
+  refName: null,
+  hasWorkingTreeChanges: false,
+  workingTree: emptyWorkingTree,
+});
 
 export const make = Effect.gen(function* () {
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
@@ -185,33 +179,6 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const detectGitRepositoryForStatus = Effect.fn("GitWorkflowService.detectGitRepositoryForStatus")(
-    function* (operation: string, cwd: string) {
-      const handle = yield* registry.detect({ cwd }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new GitManagerError({
-              operation,
-              cwd,
-              detail: "Failed to detect a VCS repository for this Git workflow.",
-              cause,
-            }),
-        ),
-      );
-      if (!handle) {
-        return false;
-      }
-      if (handle.kind !== "git") {
-        return yield* new GitManagerError({
-          operation,
-          cwd,
-          detail: `The ${operation} workflow currently supports Git repositories only; detected ${handle.kind}. (${cwd})`,
-        });
-      }
-      return true;
-    },
-  );
-
   const detectGitRepositoryForCommand = Effect.fn(
     "GitWorkflowService.detectGitRepositoryForCommand",
   )(function* (operation: string, cwd: string) {
@@ -249,27 +216,60 @@ export const make = Effect.gen(function* () {
     (input: Input) =>
       ensureGit(operation, input.cwd).pipe(Effect.andThen(run(input)));
 
+  const localStatus: GitWorkflowService["Service"]["localStatus"] = Effect.fn(
+    "GitWorkflowService.localStatus",
+  )(function* (input) {
+    const handle = yield* registry
+      .detect({ cwd: input.cwd })
+      .pipe(
+        Effect.mapError((error) =>
+          unsupportedGitWorkflow(
+            "GitWorkflowService.localStatus",
+            input.cwd,
+            error instanceof Error ? error.message : String(error),
+          ),
+        ),
+      );
+    if (!handle) {
+      return nonGitLocalStatus("unknown", false);
+    }
+    if (handle.kind === "git") {
+      return yield* gitManager.localStatus(input);
+    }
+    return nonGitLocalStatus(handle.kind, true);
+  });
+
+  const remoteStatus: GitWorkflowService["Service"]["remoteStatus"] = Effect.fn(
+    "GitWorkflowService.remoteStatus",
+  )(function* (input, options) {
+    const handle = yield* registry
+      .detect({ cwd: input.cwd })
+      .pipe(
+        Effect.mapError((error) =>
+          unsupportedGitWorkflow(
+            "GitWorkflowService.remoteStatus",
+            input.cwd,
+            error instanceof Error ? error.message : String(error),
+          ),
+        ),
+      );
+    if (handle?.kind === "git") {
+      return yield* gitManager.remoteStatus(input, options);
+    }
+    return null;
+  });
+
+  const status: GitWorkflowService["Service"]["status"] = Effect.fn("GitWorkflowService.status")(
+    function* (input) {
+      const [local, remote] = yield* Effect.all([localStatus(input), remoteStatus(input)]);
+      return mergeGitStatusParts(local, remote);
+    },
+  );
+
   return GitWorkflowService.of({
-    status: (input) =>
-      detectGitRepositoryForStatus("GitWorkflowService.status", input.cwd).pipe(
-        Effect.flatMap((isGitRepository) =>
-          isGitRepository ? gitManager.status(input) : Effect.succeed(nonRepositoryStatus()),
-        ),
-      ),
-    localStatus: (input) =>
-      detectGitRepositoryForStatus("GitWorkflowService.localStatus", input.cwd).pipe(
-        Effect.flatMap((isGitRepository) =>
-          isGitRepository
-            ? gitManager.localStatus(input)
-            : Effect.succeed(nonRepositoryLocalStatus()),
-        ),
-      ),
-    remoteStatus: (input, options) =>
-      detectGitRepositoryForStatus("GitWorkflowService.remoteStatus", input.cwd).pipe(
-        Effect.flatMap((isGitRepository) =>
-          isGitRepository ? gitManager.remoteStatus(input, options) : Effect.succeed(null),
-        ),
-      ),
+    status,
+    localStatus,
+    remoteStatus,
     invalidateLocalStatus: gitManager.invalidateLocalStatus,
     invalidateRemoteStatus: gitManager.invalidateRemoteStatus,
     invalidateStatus: gitManager.invalidateStatus,
