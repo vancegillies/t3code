@@ -4814,6 +4814,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         layers: {
           vcsDriver: {
             detectRepository: () => Effect.succeed(testGitRepository("/tmp/repo")),
+            isInsideWorkTree: () => Effect.succeed(true),
           },
           gitManager: {
             invalidateLocalStatus: () => Effect.void,
@@ -4956,6 +4957,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           vcsStatusBroadcaster: {
             refreshStatus: () =>
               Effect.succeed({
+                kind: "git",
                 isRepo: true,
                 hasPrimaryRemote: true,
                 isDefaultRef: true,
